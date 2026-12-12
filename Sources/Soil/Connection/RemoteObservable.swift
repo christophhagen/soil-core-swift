@@ -18,11 +18,24 @@ public actor RemoteObservable {
      - Parameter connection: The connection to the component
      */
     public init(connection: any MessageConnection) async {
+        await self.init(connection: connection, receivingFromConnection: true)
+    }
+
+    /**
+     Create an interface to work with a remote observable component.
+     - Parameter connection: The connection to the component
+     - Parameter receivingFromConnection: Set to `false` if the messages of the connection are delivered by another receiver.
+       This prevents intermediate receivers being set on the connection,
+       which would receive messages held by the connection (e.g. for ``RemoteObservableStorage``).
+     */
+    init(connection: any MessageConnection, receivingFromConnection: Bool) async {
         self.connection = connection
         self.subscriptions = .init()
 
         // Register to receive messages from the component
-        await connection.setReceiver(self).wait()
+        if receivingFromConnection {
+            await connection.setReceiver(self).wait()
+        }
     }
 
     // MARK: Transport layer interaction

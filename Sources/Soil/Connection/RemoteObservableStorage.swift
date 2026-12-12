@@ -22,8 +22,11 @@ public actor RemoteObservableStorage {
      - Parameter connection: The connection where the component is hosted.
      */
     public init(connection: any MessageConnection) async {
-        observable = await .init(connection: connection)
-        storage = await .init(connection: connection)
+        // The parts must not register as receivers of the connection,
+        // since a connection may deliver held messages to the first receiver,
+        // which would drop all messages not handled by that part.
+        observable = await .init(connection: connection, receivingFromConnection: false)
+        storage = await .init(connection: connection, receivingFromConnection: false)
 
         await connection.setReceiver(self).wait()
     }

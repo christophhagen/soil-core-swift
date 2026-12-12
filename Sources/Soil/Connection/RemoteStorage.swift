@@ -20,12 +20,26 @@ public actor RemoteStorage {
      - Parameter requestTimeout: The number of seconds to wait for each request
      */
     public init(connection: any MessageConnection, requestTimeout: TimeInterval = 30.0) async {
+        await self.init(connection: connection, requestTimeout: requestTimeout, receivingFromConnection: true)
+    }
+
+    /**
+     Connect to a remote storage.
+     - Parameter connection: The connection to the storage.
+     - Parameter requestTimeout: The number of seconds to wait for each request
+     - Parameter receivingFromConnection: Set to `false` if the messages of the connection are delivered by another receiver.
+       This prevents intermediate receivers being set on the connection,
+       which would receive messages held by the connection (e.g. for ``RemoteObservableStorage``).
+     */
+    init(connection: any MessageConnection, requestTimeout: TimeInterval = 30.0, receivingFromConnection: Bool) async {
         self.connection = connection
         self.requests = .init()
         self.requestTimeout = requestTimeout
 
         // Register to receive messages from the component
-        await connection.setReceiver(self).wait()
+        if receivingFromConnection {
+            await connection.setReceiver(self).wait()
+        }
     }
 
     /**

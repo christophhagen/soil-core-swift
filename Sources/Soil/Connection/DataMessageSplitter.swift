@@ -1,3 +1,4 @@
+import Foundation
 
 /**
  The messages of a response to transmit, collected until all messages of the response are available.
@@ -7,17 +8,26 @@ private final class MessageSequence {
     /// The id of the request to which the messages respond
     let request: Int
 
-    /// The list of messages to send for this response
-    var messages: [(path: Path, value: Value, time: Timestamp?)] = []
+    /**
+     The list of messages to send for this response.
 
-    /// The path of the first received message, used if the response contains no samples
-    private(set) var path: Path?
+     Each entry contains either a single sample, or no sample for a leaf node without samples,
+     so that the structure of the tree is preserved (e.g. for responses to requests with `count = 0`).
+     */
+    private(set) var messages: [(path: Path, sample: Sample?)] = []
 
     // The number of messages received for transmission
-    var received = 0
+    private(set) var received = 0
 
     // The total number of messages expected for this response
-    var total = 0
+    private(set) var total = 0
+
+    /// The task that handles the timeout of the response
+    var timeout: Task<Void, Never>?
+
+    /// Indicates that the (incomplete) response was already transmitted after a timeout.
+    /// Further messages of the response are dropped.
+    var isFlushed = false
 
     /**
      Create a sequence to collect the messages of a response.
@@ -49,27 +59,27 @@ private final class MessageSequence {
      Add the contents of a response message
      */
     func add(message: Message) {
-        if path == nil {
-            path = message.path
-        }
         update(count: message.count)
-        add(tree: message.data, path: message.path)
+        if !isFlushed {
+            add(tree: message.data, path: message.path)
+        }
         didReceiveMessage()
     }
 
     /**
-     Add a sample for a path to the message list.
-     */
-    private func add(path: Path, value: Value, time: Timestamp?) {
-        messages.append((path, value, time))
-    }
+     Add all samples of a tree to the message list.
 
-    /**
-     Add all samples of a tree to the message list
+     Leaf nodes without samples are added as an entry without a sample,
+     so that the node is still transmitted.
+     Inner nodes without samples don't need an entry, since they are implied by the paths of their children.
      */
     private func add(tree: SampleTree, path: Path) {
+        if tree.samples.isEmpty && tree.children.isEmpty {
+            messages.append((path, nil))
+            return
+        }
         for sample in tree.samples {
-            add(path: path, value: sample.value, time: sample.timestamp)
+            messages.append((path, sample))
         }
         for (name, child) in tree.children {
             add(tree: child, path: path + [name])
@@ -95,6 +105,11 @@ private final class MessageSequence {
 
  For responses already split into multiple messages, it waits until all are received,
  and then sets the new total count with the same request id for all simple messages.
+ Nodes without samples and without children (e.g. in responses to requests with `count = 0`)
+ are transmitted as messages without data, so that the structure of the tree is preserved.
+
+ If a response is not complete within the response timeout, then the messages received so far are transmitted
+ as a complete response (best effort). Further messages of the response are dropped.
  */
 public actor DataMessageSplitter {
 
@@ -117,16 +132,22 @@ public actor DataMessageSplitter {
     /// In internal flag to only once create a log message if no receiver is present
     private var shouldWarnAboutMissingReceiver = true
 
+    /// The number of seconds to wait for all messages of a response
+    private let responseTimeout: TimeInterval
+
     /**
      Wrap a connection to transmit responses as simple value messages.
      - Parameter connection: The connection for which to split outgoing messages
      - Parameter logger: The logger for internal errors
      - Parameter pendingMessageLimit: The maximum number of incoming messages buffered until the first receiver is set.
      Further incoming messages are dropped. Set to `0` to disable buffering.
+     - Parameter responseTimeout: The number of seconds to wait for all messages of a response.
+     After the timeout, the messages received so far are transmitted, and later messages of the response are dropped.
      */
-    public init(wrapping connection: MessageConnection, logger: Logger? = nil, pendingMessageLimit: Int = 100) async {
+    public init(wrapping connection: MessageConnection, logger: Logger? = nil, pendingMessageLimit: Int = 100, responseTimeout: TimeInterval = 30.0) async {
         self.connection = connection
         self.log = logger
+        self.responseTimeout = responseTimeout
         self.pending = ReceiverBuffer(limit: pendingMessageLimit)
         await connection.setReceiver(self).wait()
     }
@@ -165,30 +186,71 @@ public actor DataMessageSplitter {
         sequence.add(message: message)
 
         guard sequence.isComplete else {
-            // Wait for remaining messages
-            // TODO: Add timeout to send/discard incomplete sequence
+            // Wait for remaining messages (or the timeout)
+            return
+        }
+        remove(sequence: sequence)
+        guard !sequence.isFlushed else {
+            // Response was already sent after a timeout, the remaining messages are dropped
             return
         }
         await send(sequence: sequence)
-        remove(sequence: sequence)
     }
 
     /**
-     Send a complete response after all messages of the original response have been received.
+     Send a response after all messages of the original response have been received, or after a timeout.
+
+     Each sample is sent in a separate message.
+     Leaf nodes without samples are sent as messages without data,
+     which also covers responses without any data (a single message with the requested path and no data).
      */
     private func send(sequence: MessageSequence) async {
         let id = sequence.request
-        guard !sequence.messages.isEmpty else {
-            // A response without data still consists of a single message without data
-            let out = Message.samples([], for: sequence.path ?? [], inResponseTo: id, totalMessages: 1)
-            await connection.send(message: out).wait()
-            return
-        }
         let count = sequence.messages.count
         for message in sequence.messages {
-            let out = Message.value(message.value, for: message.path, at: message.time, inResponseTo: id, withCount: count)
+            let samples = message.sample.map { [$0] } ?? []
+            let out = Message.samples(samples, for: message.path, inResponseTo: id, totalMessages: count)
             await connection.send(message: out).wait()
         }
+    }
+
+    /**
+     Start the timeout for a response.
+     - Parameter sequence: The sequence of the response
+     */
+    private func startTimeout(for sequence: MessageSequence) {
+        let seconds = responseTimeout
+        let request = sequence.request
+        let identifier = ObjectIdentifier(sequence)
+        sequence.timeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            guard !Task.isCancelled, let self else {
+                return
+            }
+            await self.reachedTimeout(forRequest: request, sequence: identifier)
+        }
+    }
+
+    /**
+     Handle the timeout of an incomplete response.
+
+     On the first timeout, the messages received so far are sent as the response (best effort),
+     and the sequence is kept to drop late messages of the response.
+     On the second timeout, the sequence is removed.
+     */
+    private func reachedTimeout(forRequest request: Int, sequence identifier: ObjectIdentifier) async {
+        // Ignore timeouts of responses that are no longer tracked
+        guard let sequence = outgoingMessages[request], ObjectIdentifier(sequence) == identifier else {
+            return
+        }
+        guard !sequence.isFlushed else {
+            remove(sequence: sequence)
+            return
+        }
+        log?.warning("Response to request \(sequence.request) incomplete after timeout (\(sequence.received) of \(sequence.total) messages), sending partial response")
+        sequence.isFlushed = true
+        startTimeout(for: sequence)
+        await send(sequence: sequence)
     }
 
     /**
@@ -201,6 +263,7 @@ public actor DataMessageSplitter {
         }
         let sequence = MessageSequence(request: request)
         outgoingMessages[request] = sequence
+        startTimeout(for: sequence)
         return sequence
     }
 
@@ -208,13 +271,19 @@ public actor DataMessageSplitter {
      Remove a tracked response from the cache after completion.
      */
     private func remove(sequence: MessageSequence) {
-        outgoingMessages[sequence.request] = nil
+        sequence.timeout?.cancel()
+        if outgoingMessages[sequence.request] === sequence {
+            outgoingMessages[sequence.request] = nil
+        }
     }
 
     /**
      Remove all incomplete responses due to connection closure.
      */
     private func removeAll() {
+        for sequence in outgoingMessages.values {
+            sequence.timeout?.cancel()
+        }
         outgoingMessages.removeAll()
     }
 }

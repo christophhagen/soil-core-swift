@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 1.0.3
+
+- Fixes multiple receivers being set on the connection of remote components
+- Fixes `DataMessageSplitter` dropping nodes without samples from responses (e.g. for requests with `count = 0`)
+- Adds a configurable response timeout to `DataMessageSplitter`, after which incomplete responses are sent
+
 ## 1.0.2
 
 - Fixes an issue with dropped messages when hosting components
