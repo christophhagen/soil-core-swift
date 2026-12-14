@@ -96,6 +96,7 @@ For more information about the concepts, see the [SOIL documentation repository]
 - ``BinaryValueEncoding``
 - ``JSONValueEncoding``
 - ``CompactJSONValueEncoding``
+- ``ProtobufValueEncoding``
 
 ### Requests
 
@@ -111,6 +112,7 @@ For more information about the concepts, see the [SOIL documentation repository]
 - ``BinaryMessageEncoding``
 - ``JsonMessageEncoding``
 - ``CompactJsonMessageEncoding``
+- ``ProtobufMessageEncoding``
 
 ### Transport
 

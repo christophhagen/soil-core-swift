@@ -5,7 +5,7 @@ import Foundation
 @Suite("Specification rules")
 struct SpecificationTests {
 
-    private static let encodings: [any MessageEncoding] = [JsonMessageEncoding(), CompactJsonMessageEncoding(), BinaryMessageEncoding()]
+    private static let encodings: [any MessageEncoding] = [JsonMessageEncoding(), CompactJsonMessageEncoding(), BinaryMessageEncoding(), ProtobufMessageEncoding()]
 
     @Test("Timestamps of the component survive an encoding round trip")
     func timestampRoundTrip() throws {

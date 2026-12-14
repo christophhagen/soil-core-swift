@@ -2,6 +2,7 @@
 
 ## 1.0.3
 
+- Adds the protobuf encoding (`ProtobufMessageEncoding` and `ProtobufValueEncoding`), implemented without dependencies on protobuf libraries
 - Fixes multiple receivers being set on the connection of remote components
 - Fixes `DataMessageSplitter` dropping nodes without samples from responses (e.g. for requests with `count = 0`)
 - Adds a configurable response timeout to `DataMessageSplitter`, after which incomplete responses are sent

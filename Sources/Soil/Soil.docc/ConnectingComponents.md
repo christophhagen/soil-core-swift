@@ -64,7 +64,7 @@ Transport is layered. A raw ``Connection`` carries bytes, which can be:
 1. **Framed** with ``StreamConnection/apply(framing:logger:pendingMessageLimit:)`` to split a byte stream into frames
    (e.g. ``SyncByteLengthFraming``).
 2. **Decoded** with ``FrameConnection/apply(encoding:logger:pendingMessageLimit:)`` to turn frames into ``Message`` values
-   (e.g. ``JsonMessageEncoding``, ``CompactJsonMessageEncoding`` or ``BinaryMessageEncoding``).
+   (e.g. ``JsonMessageEncoding``, ``CompactJsonMessageEncoding``, ``BinaryMessageEncoding`` or ``ProtobufMessageEncoding``).
 
 ``StreamConnection/apply(framing:encoding:logger:pendingMessageLimit:)`` combines both steps,
 and ``DecodedConnection/init(wrapping:encoding:logger:pendingMessageLimit:)`` decodes an existing ``FrameConnection``.

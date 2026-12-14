@@ -7,12 +7,14 @@ enum TestedValueEncoding: CaseIterable {
     case binary
     case json
     case compactJSON
+    case protobuf
 
     var encoding: any ValueEncoding {
         switch self {
         case .binary: BinaryValueEncoding()
         case .json: JSONValueEncoding()
         case .compactJSON: CompactJSONValueEncoding()
+        case .protobuf: ProtobufValueEncoding()
         }
     }
 }

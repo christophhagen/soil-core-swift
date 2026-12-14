@@ -10,7 +10,7 @@ import Foundation
 
  Both forms support all value types. Nested values (elements of lists and maps) are always tagged.
 
- The library provides ``BinaryValueEncoding``, ``JSONValueEncoding`` and ``CompactJSONValueEncoding``.
+ The library provides ``BinaryValueEncoding``, ``JSONValueEncoding``, ``CompactJSONValueEncoding`` and ``ProtobufValueEncoding``.
  */
 public protocol ValueEncoding: Sendable {
 
